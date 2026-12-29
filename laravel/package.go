@@ -19,7 +19,7 @@ import (
 	"strings"
 
 	godump "github.com/jojomak13/godump"
-	"go.laravel.com"
+	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/web"
 )
@@ -56,6 +56,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 
 	app.Middleware(func(m *laravel.Middleware) {
 		m.Web.Append(Middleware{})
+		m.API.Append(Middleware{})
 	})
 
 	// Render godump.Stop (DD's sentinel, unwrapped from *web.PanicError)
