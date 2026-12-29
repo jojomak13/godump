@@ -50,11 +50,26 @@ type Entry struct {
 	Nodes  []cloner.Node
 }
 
-// Inject prepends the dumps fragment to a response's HTML body. The caller
-// (the middleware) applies the result with res.WithBody, which fixes the
-// content headers.
+// Inject prepends the dumps fragment to a response's HTML page, splicing
+// it in right after the opening <body> tag when the page has one so the
+// document type stays first. The caller (the middleware) applies the
+// result with res.WithBody, which fixes the content headers.
 func Inject(res *web.Response, entries []Entry) *web.Response {
-	return res.WithBody(web.HTML(Fragment(entries)))
+	return res.WithBody(web.HTML(spliceAfterOpeningBody(string(res.Body), Fragment(entries))))
+}
+
+// spliceAfterOpeningBody returns the page with fragment inside it: after
+// the opening <body ...> tag when there is one, and before everything
+// otherwise. A fragment ahead of a doctype puts browsers in quirks mode, so
+// a body tag wins; the page itself is never dropped.
+func spliceAfterOpeningBody(page, fragment string) string {
+	if i := strings.Index(page, "<body"); i >= 0 {
+		if j := strings.IndexByte(page[i:], '>'); j >= 0 {
+			at := i + j + 1
+			return page[:at] + "\n" + fragment + page[at:]
+		}
+	}
+	return fragment + "\n" + page
 }
 
 // Fragment renders the injectable in-page block (no <html> scaffold).
@@ -87,7 +102,8 @@ func nodeHTML(n cloner.Node, depth int) string {
 	}
 
 	switch n.Kind {
-	case cloner.Struct, cloner.Map, cloner.Slice, cloner.Array, cloner.Interface:
+	case cloner.Struct, cloner.Ptr, cloner.Map, cloner.Slice, cloner.Array,
+		cloner.Interface:
 		summary := n.Type
 		if n.Len > 0 {
 			summary += " (" + itoa(n.Len) + ")"

@@ -79,12 +79,12 @@ var DefaultRedactFields = []string{
 }
 
 // Stop is the sentinel panic value DD raises to abort a request. The
-// laravel package's middleware recovers it and renders the dumps page; in
-// plain Go, DD exits instead.
+// route's panic recovery turns it into the dumps page through the laravel
+// package's installed error hook; in plain Go, DD exits instead.
 //
-// Stop also implements error and web.Responder semantics through the
-// laravel package's Errors plumbing: a PanicError unwraps to it, and the
-// kernel's error rendering finds the Responder it carries via RenderStop.
+// Stop also implements error semantics through the framework's Errors
+// plumbing: a PanicError unwraps to it, and the error renderer's hook
+// (the laravel package's RenderErrors) answers with the dumps page.
 type Stop struct {
 	// Collected holds the dumps already collected for this request,
 	// including DD's own.
@@ -121,9 +121,10 @@ func CollectorOf(ctx context.Context) *Collector {
 // Collector is a request-scoped, mutex-guarded dump sink. Create one with
 // NewCollector and attach it to a request's context with WithCollector.
 type Collector struct {
-	mu      sync.Mutex
-	entries []Entry
-	config  *Config
+	mu       sync.Mutex
+	entries  []Entry
+	rendered bool
+	config   *Config
 }
 
 // NewCollector builds a request collector bound to a configuration (nil
@@ -152,6 +153,26 @@ func (c *Collector) Entries() []Entry {
 	out := make([]Entry, len(c.entries))
 	copy(out, c.entries)
 	return out
+}
+
+// MarkRendered flags this collector's entries as already drawn — the
+// laravel package's error renderer calls it when godump.DD's dumps become
+// the HTTP response, so the request middleware doesn't draw them twice.
+func (c *Collector) MarkRendered() {
+	c.mu.Lock()
+	c.rendered = true
+	c.mu.Unlock()
+}
+
+// Rendered reports whether MarkRendered was called; a nil collector never
+// rendered anything.
+func (c *Collector) Rendered() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rendered
 }
 
 // add clones the values and appends one entry.
@@ -243,9 +264,10 @@ func Dump(ctx context.Context, values ...any) {
 }
 
 // DD dumps, then dies. In an HTTP request carrying a collector, it panics
-// with Stop: the laravel middleware recovers it and renders the dumps page
-// (200, text/html) — code between DD and the recover never runs. Anywhere
-// else, it renders to stderr and exits 1.
+// with Stop: the route's panic recovery hands it to the laravel package's
+// error hook, which renders the dumps page (200, text/html) — code between
+// DD and the recovery never runs, and the request middleware leaves the
+// drawn page alone. Anywhere else, it renders to stderr and exits 1.
 func DD(ctx context.Context, values ...any) {
 	Dump(ctx, values...)
 	if c := CollectorOf(ctx); c != nil {
@@ -315,19 +337,39 @@ func isTerminal(f *os.File) bool {
 // Flush forwards a collector's entries to the configured sinks: the dump
 // server when one is configured, stderr otherwise. It is the middleware's
 // after-handler step and the OnFinish hook for background work.
-func Flush(c *Collector, ctx context.Context) {
+// Flush forwards every entry the collector holds to its sink: the dump
+// server when one is configured (a dead server is a silent miss), stderr
+// otherwise. It returns true only when every entry reached a live dump
+// server — callers can leave the HTTP response clean, knowing the dumps
+// were already shown in the server's terminal.
+func Flush(c *Collector, ctx context.Context) bool {
 	if c == nil {
-		return
+		return true
 	}
 	cfg := lookup(ctx)
 	entries := c.Entries()
+	if len(entries) == 0 {
+		return true
+	}
+	if cfg != nil && cfg.Server != "" {
+		return Forward(cfg.Server, entries)
+	}
 	for _, e := range entries {
-		if cfg != nil && cfg.Server != "" {
-			serverForward(cfg.Server, e)
-		} else {
-			defaultSink().render(e)
+		defaultSink().render(e)
+	}
+	return false
+}
+
+// Forward sends entries to the dump server at addr and reports whether
+// every send — one frame per entry — succeeded. A silent miss (unreachable
+// server, lazy listener) is reported as false, never an error.
+func Forward(server string, entries []Entry) bool {
+	for _, e := range entries {
+		if serverForward(server, e) != nil {
+			return false
 		}
 	}
+	return true
 }
 
 // stopName is used by the laravel middleware to match the sentinel.

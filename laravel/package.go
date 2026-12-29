@@ -60,8 +60,10 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	})
 
 	// Render godump.Stop (DD's sentinel, unwrapped from *web.PanicError)
-	// as the dumps page instead of a 500.
-	app.Errors(web.Errors{Render: RenderErrors})
+	// as the dumps page instead of a 500, and keep the deliberate die out
+	// of the kernel's fault report: no ERROR log line per DD, and none of
+	// the application's Report hooks see it.
+	app.Errors(web.Errors{Render: RenderErrors, Ignore: IgnoreStop})
 
 	app.Commands(ServeCommand{Config: cfg})
 	return nil

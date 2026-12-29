@@ -7,6 +7,7 @@ import (
 	"github.com/jojomak13/godump/cloner"
 	"github.com/jojomak13/godump/render/html"
 	"github.com/jojomak13/godump/wire"
+	"go.laravel.com/web"
 )
 
 func page(nodes []cloner.Node) string {
@@ -84,6 +85,27 @@ func TestFragmentNoScaffold(t *testing.T) {
 	}
 }
 
+// A pointer value renders its pointee. Dumping a pointer is the most common
+// shape there is — godump.DD(ctx, user) with a *User — and the page used to
+// draw only the source header, silently dropping the value: the Ptr node
+// fell through to the leaf branch, which prints nothing and never opens
+// the children.
+func TestPointerRendersPointee(t *testing.T) {
+	type user struct {
+		Name  string
+		Roles []string
+	}
+	n := cloner.Clone(&user{Name: "pointer-user", Roles: []string{"admin"}},
+		cloner.Limits{}, nil)
+	got := page([]cloner.Node{n})
+
+	for _, want := range []string{"pointer-user", "Roles", "admin", `class="children"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("pointer dump missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestCollapsibleComposites(t *testing.T) {
 	n := cloner.Clone(map[string]int{"a": 1}, cloner.Limits{}, nil)
 	got := page([]cloner.Node{n})
@@ -114,5 +136,41 @@ func TestNotes(t *testing.T) {
 	got := page([]cloner.Node{n})
 	if !strings.Contains(got, "12 more") {
 		t.Errorf("note missing:\n%.200s", got)
+	}
+}
+
+func TestInjectSplicesInsideThePage(t *testing.T) {
+	res := web.HTML(`<!DOCTYPE html><html><body class="page">done</body></html>`)
+	res = html.Inject(res, []html.Entry{{
+		Source: wire.Source{File: "x.go", Line: 1},
+		Nodes:  []cloner.Node{{Kind: cloner.String, Value: "v"}},
+	}})
+
+	got := string(res.Body)
+	for _, want := range []string{"<!DOCTYPE html>", "done", `class="godump"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("injected page missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Index(got, "<!DOCTYPE") > strings.Index(got, `class="godump"`) {
+		t.Errorf("fragment injected ahead of the doctype:\n%s", got)
+	}
+	if strings.Index(got, `class="page"`) > strings.Index(got, `class="godump"`) {
+		t.Errorf("fragment injected before the body opened:\n%s", got)
+	}
+}
+
+func TestInjectWithoutBodyTagPrepends(t *testing.T) {
+	res := web.HTML("<p>partial</p>")
+	res = html.Inject(res, []html.Entry{{
+		Nodes: []cloner.Node{{Kind: cloner.Int, Value: "7"}},
+	}})
+
+	got := string(res.Body)
+	if !strings.Contains(got, "<p>partial</p>") {
+		t.Errorf("fragmentless page content lost:\n%s", got)
+	}
+	if !strings.HasPrefix(got, `<div class="godump"`) {
+		t.Errorf("fragment not prepended:\n%s", got)
 	}
 }
