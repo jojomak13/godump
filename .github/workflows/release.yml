@@ -1,0 +1,151 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: make check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - run: make check
+
+  draft:
+    name: draft release
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read CHANGELOG.md
+        id: changelog
+        run: |
+          python3 - <<'EOF'
+          import os, pathlib, re
+
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(
+              r"^## \[(?!Unreleased)([^\]]+)\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              text,
+              re.M | re.S,
+          )
+          output = os.environ.get("GITHUB_OUTPUT", "/dev/null")
+
+          if not m:
+              pathlib.Path(output).write_text("skip=true\n")
+              raise SystemExit(0)
+
+          version = m.group(1).strip()
+          notes = m.group(2).strip()
+          pathlib.Path(output).write_text(f"skip=false\nversion={version}\n")
+          pathlib.Path("notes.md").write_text(notes + "\n", encoding="utf-8")
+          EOF
+
+      - name: Create or update the draft release
+        if: steps.changelog.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.changelog.outputs.version }}
+        run: |
+          TAG="v${VERSION#v}"
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE="--prerelease"
+          else
+            PRERELEASE=""
+          fi
+
+          {
+            echo "## godump $TAG"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" = "true" ]; then
+              gh release edit "$TAG" --title "$TAG" --notes-file notes.md
+              echo "Updated the existing draft release \`$TAG\`." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::notice::$TAG is already published — bump CHANGELOG.md to draft the next version"
+              echo "\`$TAG\` is already published; nothing to draft. Bump CHANGELOG.md for the next release." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            gh release create "$TAG" \
+              --draft \
+              --target "$GITHUB_REF_NAME" \
+              --title "$TAG" \
+              --notes-file notes.md \
+              $PRERELEASE
+            echo "Created draft release \`$TAG\` from $(git rev-parse --short "$GITHUB_SHA")." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          {
+            echo
+            echo "Publish the release to tag the commit and ship it to pkg.go.dev:"
+            echo "${{ github.server_url }}/${{ github.repository }}/releases"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: publish to pkg.go.dev
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Warm the Go module proxy
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          MODULE="$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+          echo "Module: $MODULE, tag: $TAG"
+
+          # The proxy learns a version only when it is first requested; this
+          # request makes $TAG immediately fetchable and visible to pkg.go.dev
+          # (which indexes from the proxy within minutes).
+          curl -sSf --retry 5 --retry-delay 5 --retry-all-errors \
+            "https://proxy.golang.org/${MODULE}/@v/${TAG}.info"
+          echo
+
+          # The version must now be listed.
+          for i in $(seq 1 10); do
+            if curl -sSf "https://proxy.golang.org/${MODULE}/@v/list" | grep -qx "$TAG"; then
+              echo "$TAG is on the proxy."
+              break
+            fi
+            sleep 3
+          done
+          curl -sSf "https://proxy.golang.org/${MODULE}/@v/list" | grep -qx "$TAG"
+
+      - name: Verify the release is installable
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          tmp="$(mktemp -d)"
+          cd "$tmp"
+          go mod init verify >/dev/null
+          # Served purely from the proxy: proves `go get` works for users.
+          GOPROXY=https://proxy.golang.org \
+            go get "github.com/jojomak13/godump@${TAG}"
+          go list -m "github.com/jojomak13/godump@${TAG}"
+
+      - name: Point at pkg.go.dev
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          {
+            echo "## godump ${TAG} published"
+            echo
+            echo "The Go proxy has the version; pkg.go.dev indexes it within a few minutes:"
+            echo "<https://pkg.go.dev/github.com/jojomak13/godump@${TAG}>"
+          } >> "$GITHUB_STEP_SUMMARY"
