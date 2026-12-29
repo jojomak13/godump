@@ -102,30 +102,43 @@ jobs:
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+
       - name: Warm the Go module proxy
         env:
           TAG: ${{ github.event.release.tag_name }}
-          REPO: ${{ github.repository }}
         run: |
-          MODULE="$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+          # The module path comes from go.mod, never from the repo name.
+          MODULE="$(go list -m)"
           echo "Module: $MODULE, tag: $TAG"
 
           # The proxy learns a version only when it is first requested; this
           # request makes $TAG immediately fetchable and visible to pkg.go.dev
-          # (which indexes from the proxy within minutes).
-          curl -sSf --retry 5 --retry-delay 5 --retry-all-errors \
-            "https://proxy.golang.org/${MODULE}/@v/${TAG}.info"
-          echo
-
-          # The version must now be listed.
-          for i in $(seq 1 10); do
-            if curl -sSf "https://proxy.golang.org/${MODULE}/@v/list" | grep -qx "$TAG"; then
+          # (which indexes from the proxy within minutes). Resolving a fresh
+          # tag can take a moment, so retry for a while before giving up.
+          URL="https://proxy.golang.org/${MODULE}/@v/${TAG}.info"
+          for i in $(seq 1 12); do
+            if curl -sSf "$URL"; then
+              echo
               echo "$TAG is on the proxy."
               break
             fi
-            sleep 3
+            if [ "$i" -eq 12 ]; then
+              echo "::error::The Go proxy never resolved $URL"
+              echo "Check that the repo is public and the tag ${TAG} exists."
+              curl -sS -o /dev/null -w "repo http status: %{http_code}\n" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}" || true
+              exit 1
+            fi
+            echo "not on the proxy yet (attempt $i/12), retrying in 10s…"
+            sleep 10
           done
-          curl -sSf "https://proxy.golang.org/${MODULE}/@v/list" | grep -qx "$TAG"
+
+          echo "MODULE=$MODULE" >> "$GITHUB_ENV"
 
       - name: Verify the release is installable
         env:
@@ -136,8 +149,8 @@ jobs:
           go mod init verify >/dev/null
           # Served purely from the proxy: proves `go get` works for users.
           GOPROXY=https://proxy.golang.org \
-            go get "github.com/jojomak13/godump@${TAG}"
-          go list -m "github.com/jojomak13/godump@${TAG}"
+            go get "${MODULE}@${TAG}"
+          go list -m "${MODULE}@${TAG}"
 
       - name: Point at pkg.go.dev
         env:
@@ -147,5 +160,5 @@ jobs:
             echo "## godump ${TAG} published"
             echo
             echo "The Go proxy has the version; pkg.go.dev indexes it within a few minutes:"
-            echo "<https://pkg.go.dev/github.com/jojomak13/godump@${TAG}>"
+            echo "<https://pkg.go.dev/${MODULE}@${TAG}>"
           } >> "$GITHUB_STEP_SUMMARY"
