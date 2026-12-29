@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
+### Added
+
+- API routes now dump: the `laravel` package registers its collector
+  middleware on the API middleware stack as well, so API-only services can
+  use `Dump`/`DD`. In-page injection stays content-type-gated, so JSON
+  responses are never touched.
+
+### Fixed
+
+- `godump.DD` on an API route no longer kills the process: without a
+  collector the die fell back to `os.Exit(1)`. It now reaches the collector
+  and renders the dumps page, as on Web routes.
+- Release pipeline builds the pkg.go.dev proxy warmup URL from go.mod's
+  module path instead of the repository name, so modules whose path differs
+  from the repo pass the installability check.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added
