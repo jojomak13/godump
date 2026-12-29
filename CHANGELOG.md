@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
+### Added
+
+- A running dump server now owns dump-and-die: `godump.DD` forwards every
+  collected dump to `godump:serve` (or a `GODUMP_SERVER` address) and
+  answers the browser with an empty response — the developer reads the
+  dumps where the command is running. The styled dumps page remains the
+  fallback whenever nothing is listening.
+- `godump.Dump` keeps the HTTP page clean while a dump server is running:
+  the dumps print in the server's terminal first, then the handler's own
+  response is served unchanged. With no server reachable, dumps are
+  spliced into the top of the HTML response as before.
+
+### Fixed
+
+- The browser dumps page no longer drops pointer values: a dumped `*T`
+  (the most common shape — `godump.DD(ctx, user)`) showed only the source
+  header with the contents silently missing, because the pointer node fell
+  through to the renderer's leaf branch, which draws nothing and never
+  opens the children. Pointers now expand struct-style, matching what the
+  dump server prints in the terminal.
+- `godump.DD` answers with the styled dumps page again. The route's panic
+  recovery renders it before the middleware's `Next` returns, and the
+  middleware then re-processed that response: it replaced the page's body
+  with a bare, unstyled fragment (no CSS, no script, no document type).
+  The collector is now flagged as rendered while the page is drawn, and
+  the middleware leaves an already-drawn page alone.
+- In-page injection for `godump.Dump` no longer replaces the response's
+  HTML: the fragment is spliced in right after the opening `<body>` tag
+  (or prepended on bodyless markup), so the page's own content survives.
+- `godump.DD` no longer reports as a server fault: the kernel used to log
+  an ERROR line carrying the panic's stack for every die and pass it to
+  every `Report` hook (counting it in error metrics). The die's sentinel
+  is now ignored by the kernel's fault report, the way Laravel's `dd()`
+  is.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added
