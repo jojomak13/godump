@@ -15,7 +15,7 @@ your terminal or your browser. Production-safe by design: fail-open
 everywhere, off outside debug, secret-field redaction on by default.
 
 ```shell
-go get github.com/jojomak13/godump
+go get github.com/jojomak13/godump@0.3.0
 ```
 
 Requires Go 1.27+. Framework integration supports `go.laravel.com` v0.7.0
