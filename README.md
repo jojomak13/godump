@@ -1,5 +1,13 @@
 # godump
 
+<p align="center">
+  <a href="https://pkg.go.dev/github.com/jojomak13/godump"><img src="https://pkg.go.dev/badge/github.com/jojomak13/godump.svg" alt="Go Reference"></a>
+  <a href="https://github.com/jojomak13/godump/actions/workflows/ci.yml"><img src="https://github.com/jojomak13/godump/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/jojomak13/godump/releases/latest"><img src="https://img.shields.io/github/v/release/jojomak13/godump?display_name=tag&sort=semver" alt="Release"></a>
+  <a href="https://github.com/jojomak13/godump/blob/main/LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://go.dev"><img src="https://img.shields.io/badge/made%20with-Go-00ADD8?logo=go&logoColor=white" alt="Made with Go"></a>
+</p>
+
 Symfony VarDumper for [Laravel for Go](https://laravel.com/go): dump any
 value — in a handler, a job, a command, or a test — and see it rendered in
 your terminal or your browser. Production-safe by design: fail-open
